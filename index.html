@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050b1f">
+<link rel="manifest" href="manifest.webmanifest">
+<title>J.A.R.V.I.S.</title>
+<style>
+:root{--bg:#050b1f;--panel:#0b1635;--cyan:#27d8ff;--violet:#8b6cff;--text:#e8f1ff;--dim:#8fa3c7;--red:#ff5d73;--green:#3dffa2}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:radial-gradient(ellipse at 50% -10%,#10245a 0%,var(--bg) 60%);color:var(--text);font:15px/1.45 -apple-system,system-ui,"Segoe UI",sans-serif}
+#app{display:flex;flex-direction:column;height:100%;max-width:900px;margin:0 auto}
+header{display:flex;align-items:center;gap:10px;padding:max(10px,env(safe-area-inset-top)) 14px 10px;border-bottom:1px solid #1b2c5c}
+.reactor{width:34px;height:34px;border-radius:50%;border:2px solid var(--cyan);box-shadow:0 0 14px var(--cyan),inset 0 0 10px var(--cyan);position:relative;flex:none}
+.reactor::after{content:"";position:absolute;inset:9px;border-radius:50%;background:var(--cyan);opacity:.85;animation:pulse 2.4s infinite}
+.thinking .reactor::after{animation-duration:.7s}
+@keyframes pulse{50%{opacity:.25;transform:scale(.7)}}
+h1{font-size:14px;letter-spacing:.3em;font-weight:600;margin:0}
+#status{font-size:10px;color:var(--dim);letter-spacing:.15em}
+header .sp{flex:1}
+button,select,input,textarea{font:inherit;color:var(--text)}
+.icon{background:#0f1d44;border:1px solid #1f3270;border-radius:10px;padding:7px 10px;cursor:pointer;font-size:14px}
+.icon:hover{border-color:var(--cyan)}
+.icon.on{background:#12507a;border-color:var(--cyan)}
+#log{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:86%;padding:10px 13px;border-radius:14px;white-space:pre-wrap;word-wrap:break-word}
+.user{align-self:flex-end;background:linear-gradient(135deg,#1456a8,#4b3fc4)}
+.bot{align-self:flex-start;background:var(--panel);border:1px solid #1b2c5c}
+.msg img{max-width:100%;border-radius:8px;display:block;margin-bottom:6px}
+.empty{margin:auto;text-align:center;color:var(--dim)}
+.empty b{display:block;color:var(--cyan);letter-spacing:.3em;font-size:20px;margin-bottom:6px}
+#bar{display:flex;gap:8px;align-items:flex-end;padding:10px 12px max(12px,env(safe-area-inset-bottom));border-top:1px solid #1b2c5c}
+#input{flex:1;resize:none;max-height:140px;background:#0b1635;border:1px solid #1f3270;border-radius:12px;padding:10px 12px;outline:none}
+#input:focus{border-color:var(--cyan)}
+#send{background:var(--cyan);color:#021021;border:0;border-radius:12px;padding:10px 16px;font-weight:700;cursor:pointer}
+#send:disabled{opacity:.4}
+#chip{display:none;margin:0 12px;font-size:12px;color:var(--cyan)}
+#chip button{background:none;border:0;color:var(--red);cursor:pointer}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--cyan);border-radius:14px;max-width:460px;width:92%}
+dialog::backdrop{background:#000a}
+dialog label{display:block;margin:12px 0 4px;font-size:12px;color:var(--dim)}
+dialog input,dialog select{width:100%;background:#0b1635;border:1px solid #1f3270;border-radius:8px;padding:8px}
+dialog .row{display:flex;gap:8px;align-items:center;margin-top:10px}
+dialog small{color:var(--dim)}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="reactor"></div>
+    <div><h1>J.A.R.V.I.S.</h1><div id="status">CONNECTING…</div></div>
+    <div class="sp"></div>
+    <button class="icon" id="screenBtn" title="Share my screen (desktop browsers)">🖥</button>
+    <button class="icon" id="picBtn" title="Attach a photo">📎</button>
+    <button class="icon" id="speakBtn" title="Speak replies">🔊</button>
+    <button class="icon" id="newBtn" title="New chat">＋</button>
+    <button class="icon" id="setBtn" title="Settings">⚙︎</button>
+  </header>
+  <div id="log"></div>
+  <div id="chip"><span id="chipText"></span> <button id="chipX">remove</button></div>
+  <div id="bar">
+    <button class="icon" id="micBtn" title="Talk to Jarvis">🎤</button>
+    <textarea id="input" rows="1" placeholder="Ask Jarvis anything…"></textarea>
+    <button id="send">Send</button>
+  </div>
+</div>
+<input type="file" id="file" accept="image/*" hidden>
+
+<dialog id="settings">
+  <h3 style="margin:0;color:var(--cyan);letter-spacing:.2em">SETTINGS</h3>
+  <label>Jarvis server (your Mac, over Tailscale)</label>
+  <input id="url" placeholder="https://your-mac.your-tailnet.ts.net">
+  <label>Brain (model)</label>
+  <select id="model"></select>
+  <div class="row"><input type="checkbox" id="think" style="width:auto"><span>Reasoning mode (slower, smarter)</span></div>
+  <div class="row"><input type="checkbox" id="jokes" style="width:auto" checked><span>Humor and emojis</span></div>
+  <div class="row"><button class="icon" id="save">Save</button><button class="icon" id="close">Close</button></div>
+  <p><small>Chats are saved only in this browser. The address is stored only on this device.</small></p>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+let cfg = { url: store.get("url", ""), model: store.get("model", ""), think: store.get("think", false), jokes: store.get("jokes", true) };
+let messages = store.get("messages", []);
+let speakOn = store.get("speak", false);
+let attached = null;          // base64 jpeg
+let busy = false;
+
+function persona() {
+  let p = "You are J.A.R.V.I.S, Tony Stark's AI: a capable, precise, impeccably polite British butler with calm dry wit. Address the user as 'sir' now and then. Get facts and arithmetic right and say so when you are unsure. Never claim to have done things you have not done. Reply in the language the user writes in. If they write Arabic in Latin letters (Franco-Arab, e.g. 'gaber 7at gargeer 3ala el garara'), understand it as Egyptian Arabic and answer the same way. Keep answers short unless asked for more.";
+  if (cfg.jokes) p += " Be playfully funny: a dry quip or gentle tease in casual replies, never in serious, health or school-stress topics. Use at most two emojis, and none in technical answers.";
+  p += " Today is " + new Date().toLocaleString() + ".";
+  return p;
+}
+
+function render() {
+  const log = $("log");
+  log.innerHTML = "";
+  if (!messages.length) {
+    log.innerHTML = '<div class="empty"><b>J.A.R.V.I.S.</b>At your service, sir. Type, talk, or share your screen.</div>';
+  }
+  for (const m of messages) {
+    const d = document.createElement("div");
+    d.className = "msg " + (m.role === "user" ? "user" : "bot");
+    if (m.img) { const i = document.createElement("img"); i.src = "data:image/jpeg;base64," + m.img; d.appendChild(i); }
+    const t = document.createElement("span"); t.textContent = m.content; d.appendChild(t);
+    log.appendChild(d);
+  }
+  log.scrollTop = log.scrollHeight;
+}
+function save() { store.set("messages", messages.slice(-60).map(m => ({ role: m.role, content: m.content }))); }
+function setStatus(t, thinking) { $("status").textContent = t; document.body.classList.toggle("thinking", !!thinking); }
+function base() { return cfg.url.replace(/\/+$/, ""); }
+
+async function loadModels() {
+  if (!cfg.url) { setStatus("SET YOUR SERVER IN ⚙︎"); return; }
+  try {
+    const r = await fetch(base() + "/api/tags");
+    const j = await r.json();
+    const names = j.models.map(m => m.name);
+    const sel = $("model"); sel.innerHTML = "";
+    for (const n of names) { const o = document.createElement("option"); o.value = o.textContent = n; sel.appendChild(o); }
+    if (!names.includes(cfg.model)) cfg.model = names.find(n => n.startsWith("qwen")) || names[0] || "";
+    sel.value = cfg.model;
+    setStatus("ONLINE · " + cfg.model.toUpperCase());
+  } catch (e) {
+    setStatus("OFFLINE: CAN'T REACH YOUR MAC");
+  }
+}
+
+async function send(text) {
+  text = text.trim();
+  if ((!text && !attached) || busy) return;
+  if (!cfg.url) { $("settings").showModal(); return; }
+  busy = true; $("send").disabled = true;
+  stopListening();
+  speechSynthesis.cancel();
+  const img = attached; attached = null; $("chip").style.display = "none";
+  messages.push({ role: "user", content: text || "What do you see?", img });
+  const reply = { role: "assistant", content: "" };
+  messages.push(reply);
+  render(); setStatus("THINKING…", true);
+  const history = [{ role: "system", content: persona() }].concat(
+    messages.slice(0, -1).slice(-14).map(m => {
+      const o = { role: m.role, content: m.content };
+      if (m.img) o.images = [m.img];
+      return o;
+    })
+  );
+  try {
+    const r = await fetch(base() + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: cfg.model, messages: history, stream: true, think: !!cfg.think, options: { num_predict: 700 } })
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+        if (!line) continue;
+        try {
+          const j = JSON.parse(line);
+          if (j.message && j.message.content) { reply.content += j.message.content; render(); }
+        } catch {}
+      }
+    }
+    if (!reply.content) reply.content = "I have nothing to say, sir. Unusual.";
+    render();
+    if (speakOn) speak(reply.content);
+    setStatus("ONLINE · " + cfg.model.toUpperCase());
+  } catch (e) {
+    reply.content = "I couldn't reach your Mac (" + e.message + "). Check that the Mac is awake, Ollama is running and Tailscale is on.";
+    render(); setStatus("OFFLINE");
+  }
+  save();
+  busy = false; $("send").disabled = false;
+}
+
+// ---------- voice out ----------
+function speak(t) {
+  const u = new SpeechSynthesisUtterance(t.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ""));
+  u.lang = /[؀-ۿ]/.test(t) ? "ar-EG" : "en-GB";
+  u.rate = 0.98; u.pitch = 0.9;
+  speechSynthesis.speak(u);
+}
+
+// ---------- voice in (patient: waits after "um", "and", commas…) ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, heard = "", timer = null, listening = false;
+function hold(text) {
+  const t = text.trim().toLowerCase();
+  if (!t) return 2400;
+  const last = (t.match(/[a-z']+/g) || []).pop() || "";
+  const fillers = ["um","umm","uh","uhh","er","erm","hmm","like","and","so","but","because","or","the","a","an","to","of","with","that","then","well","also","if","is","in","on","for"];
+  if (fillers.includes(last)) return 5000;
+  if (/[,…-]$/.test(t)) return 3500;
+  if (/[.?!]$/.test(t)) return 1600;
+  return 2400;
+}
+function startListening() {
+  if (!SR) { alert("This browser has no speech recognition. Try Chrome, Edge or Safari."); return; }
+  speechSynthesis.cancel();
+  rec = new SR(); rec.continuous = true; rec.interimResults = true; rec.lang = "en-US";
+  heard = "";
+  rec.onresult = e => {
+    heard = Array.from(e.results).map(r => r[0].transcript).join(" ");
+    $("input").value = heard;
+    clearTimeout(timer);
+    timer = setTimeout(() => { const t = heard; stopListening(); $("input").value = ""; send(t); }, hold(heard));
+  };
+  rec.onend = () => { if (listening) { try { rec.start(); } catch {} } };
+  rec.onerror = () => {};
+  listening = true; rec.start(); $("micBtn").classList.add("on"); setStatus("LISTENING…");
+}
+function stopListening() {
+  listening = false; clearTimeout(timer);
+  if (rec) { try { rec.stop(); } catch {} rec = null; }
+  $("micBtn").classList.remove("on");
+}
+
+// ---------- screen share / photo ----------
+function attachCanvas(source, w, h) {
+  const scale = Math.min(1, 1400 / Math.max(w, h));
+  const c = document.createElement("canvas");
+  c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+  c.getContext("2d").drawImage(source, 0, 0, c.width, c.height);
+  attached = c.toDataURL("image/jpeg", 0.75).split(",")[1];
+  $("chipText").textContent = "📎 Image attached. Now ask about it."; $("chip").style.display = "block";
+}
+$("screenBtn").onclick = async () => {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { alert("Screen sharing isn't supported on this device. Use a desktop browser."); return; }
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+    const v = document.createElement("video"); v.srcObject = stream; v.muted = true;
+    await v.play(); await new Promise(r => setTimeout(r, 400));
+    attachCanvas(v, v.videoWidth, v.videoHeight);
+    stream.getTracks().forEach(t => t.stop());
+    $("input").focus();
+  } catch (e) {}
+};
+$("picBtn").onclick = () => $("file").click();
+$("file").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => attachCanvas(img, img.naturalWidth, img.naturalHeight);
+  img.src = URL.createObjectURL(f); e.target.value = "";
+};
+$("chipX").onclick = () => { attached = null; $("chip").style.display = "none"; };
+
+// ---------- wiring ----------
+$("send").onclick = () => { const t = $("input").value; $("input").value = ""; send(t); };
+$("input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("send").click(); } });
+$("micBtn").onclick = () => listening ? stopListening() : startListening();
+$("speakBtn").onclick = () => { speakOn = !speakOn; store.set("speak", speakOn); $("speakBtn").classList.toggle("on", speakOn); if (!speakOn) speechSynthesis.cancel(); };
+$("newBtn").onclick = () => { messages = []; save(); render(); };
+$("setBtn").onclick = () => { $("url").value = cfg.url; $("think").checked = cfg.think; $("jokes").checked = cfg.jokes; $("settings").showModal(); };
+$("close").onclick = () => $("settings").close();
+$("save").onclick = async () => {
+  cfg.url = $("url").value.trim(); cfg.model = $("model").value || cfg.model; cfg.think = $("think").checked; cfg.jokes = $("jokes").checked;
+  for (const k of ["url", "model", "think", "jokes"]) store.set(k, cfg[k]);
+  $("settings").close(); await loadModels();
+};
+$("model").onchange = () => { cfg.model = $("model").value; };
+$("speakBtn").classList.toggle("on", speakOn);
+render(); loadModels();
+</script>
+</body>
+</html>
